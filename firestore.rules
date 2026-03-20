@@ -1,0 +1,111 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.userId;
+    }
+    function uidUnchanged() {
+      return !('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid;
+    }
+    function uidNotModified() {
+      return !('userId' in request.resource.data) || request.resource.data.userId == resource.data.userId;
+    }
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Domain Validators
+    function isValidUser(data) {
+      return data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'role']) &&
+             data.uid is string &&
+             data.email is string && isValidEmail(data.email) &&
+             data.createdAt is number &&
+             (!('displayName' in data) || data.displayName is string) &&
+             (!('photoURL' in data) || data.photoURL is string) &&
+             (!('role' in data) || data.role in ['admin', 'user']);
+    }
+
+    function isValidChat(data) {
+      return data.keys().hasOnly(['id', 'userId', 'title', 'updatedAt', 'createdAt']) &&
+             data.id is string &&
+             data.userId is string &&
+             data.title is string && data.title.size() <= 200 &&
+             data.updatedAt is number &&
+             data.createdAt is number;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasOnly(['id', 'role', 'content', 'timestamp', 'imageUrl', 'videoUrl', 'userImage', 'userVideo', 'userAudio']) &&
+             data.id is string &&
+             data.role in ['user', 'model'] &&
+             data.content is string && data.content.size() <= 100000 &&
+             data.timestamp is number &&
+             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1000000)) &&
+             (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 1000000)) &&
+             (!('userImage' in data) || (data.userImage is string && data.userImage.size() <= 1000000)) &&
+             (!('userVideo' in data) || (data.userVideo is string && data.userVideo.size() <= 1000000)) &&
+             (!('userAudio' in data) || (data.userAudio is string && data.userAudio.size() <= 1000000));
+    }
+
+    function isValidFeedback(data) {
+      return data.userId is string &&
+             data.type in ['thumbs-up', 'thumbs-down', 'feature-request'] &&
+             (!('messageId' in data) || data.messageId is string) &&
+             (!('content' in data) || (data.content is string && data.content.size() <= 1000)) &&
+             data.timestamp is number;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && request.auth.token.email == "nahatahiren@gmail.com";
+    }
+
+    // Rules
+    match /presence {
+      allow list: if isAdmin();
+    }
+    match /presence/{userId} {
+      allow read: if isAdmin();
+      allow write: if isOwner(userId);
+    }
+    match /users {
+      allow list: if isAdmin();
+    }
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.uid == userId;
+      allow update: if (isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.uid == resource.data.uid && request.resource.data.createdAt == resource.data.createdAt) || isAdmin();
+    }
+
+    match /chats/{chatId} {
+      allow read: if isDocOwner();
+      allow create: if isAuthenticated() && isValidChat(request.resource.data) && request.resource.data.userId == request.auth.uid && request.resource.data.id == chatId;
+      allow update: if isDocOwner() && isValidChat(request.resource.data) && uidNotModified() && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.id == resource.data.id;
+      allow delete: if isDocOwner();
+
+      match /messages/{messageId} {
+        allow read: if isAuthenticated() && get(/databases/$(database)/documents/chats/$(chatId)).data.userId == request.auth.uid;
+        allow create: if isAuthenticated() && isValidMessage(request.resource.data) && request.resource.data.id == messageId && get(/databases/$(database)/documents/chats/$(chatId)).data.userId == request.auth.uid;
+        allow update: if isAuthenticated() && isValidMessage(request.resource.data) && request.resource.data.id == resource.data.id && get(/databases/$(database)/documents/chats/$(chatId)).data.userId == request.auth.uid;
+        allow delete: if isAuthenticated() && get(/databases/$(database)/documents/chats/$(chatId)).data.userId == request.auth.uid;
+      }
+    }
+
+    match /feedback {
+      allow list: if isAdmin();
+    }
+    match /feedback/{feedbackId} {
+      allow read: if isAdmin();
+      allow create: if isAuthenticated() && isValidFeedback(request.resource.data) && request.resource.data.userId == request.auth.uid;
+    }
+  }
+}

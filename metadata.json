@@ -1,0 +1,9 @@
+{
+  "name": "Copy of Students AI",
+  "description": "A Students AI interface with model selection, chat history, live talk, and subscription tiers.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone",
+    "geolocation"
+  ]
+}
